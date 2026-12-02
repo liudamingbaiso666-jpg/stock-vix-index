@@ -1,0 +1,35 @@
+name: V4 Tianqi 60-day repair test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v2-stock-universe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install akshare==1.20.37 pandas numpy requests
+      - name: Fetch Tianqi only
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "v4_pr_history")
+          import fetch_history
+          fetch_history.CODES = ["002466"]
+          fetch_history.main()
+          PY
+      - name: Replay original R model
+        run: python v4_pr_history/stock_repair60.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tianqi-repair60
+          path: |
+            v4_pr_history/data/pilot/
+            v4_pr_history/reports/
