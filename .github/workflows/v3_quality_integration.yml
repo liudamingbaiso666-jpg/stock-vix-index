@@ -1,0 +1,51 @@
+name: V3 Quality Watch Integration
+on:
+  workflow_run:
+    workflows: ["Daily 52-week low scanner"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: v3-quality-integration
+  cancel-in-progress: false
+jobs:
+  join:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v2-stock-universe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Historical regression test
+        run: |
+          python v3_quality/daily_value_watch.py v2/history/pressure_2026-11-10.csv --output /tmp/value_watch_test.csv
+          python -c "import csv; r=list(csv.DictReader(open('/tmp/value_watch_test.csv',encoding='utf-8-sig'))); assert len(r)==796 and all(x['match_status']=='matched' for x in r)"
+      - name: Join current session only
+        run: |
+          day=$(TZ=Asia/Shanghai date +%F)
+          src="v2/history/pressure_${day}.csv"
+          if [ ! -f "$src" ]; then
+            echo "::warning::No current session snapshot; historical test only"
+            exit 0
+          fi
+          python - "$src" "$day" <<'PY'
+          import csv,sys
+          with open(sys.argv[1],encoding="utf-8-sig") as f:
+              rows=list(csv.DictReader(f))
+          assert len(rows)>=717 and len({r["code"] for r in rows})==len(rows)
+          assert {r["date"] for r in rows}=={sys.argv[2]}
+          assert all(r.get("pressure_score","").strip() for r in rows)
+          PY
+          dest="v3_quality/history/value_watch_${day}.csv"
+          python v3_quality/daily_value_watch.py "$src" --output "$dest"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f "$dest"
+          if ! git diff --cached --quiet; then
+            git commit -m "Update V3 quality watch ${day}"
+            git push origin HEAD:v2-stock-universe
+          fi
