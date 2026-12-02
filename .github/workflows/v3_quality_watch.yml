@@ -1,0 +1,49 @@
+name: V3 Quality and Price Watch
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: historical test or fresh scan
+        type: choice
+        options:
+          - historical
+          - fresh
+        default: historical
+  schedule:
+    - cron: '30 8 * * 1-5'
+permissions:
+  contents: write
+concurrency:
+  group: v3-quality-watch
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v2-stock-universe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Historical regression test
+        run: |
+          python v3_quality/daily_value_watch.py v2/history/pressure_2026-11-10.csv --output /tmp/value_watch_test.csv
+          python -c "import csv; r=list(csv.DictReader(open('/tmp/value_watch_test.csv',encoding='utf-8-sig'))); assert len(r)==796 and all(x['match_status']=='matched' for x in r)"
+      - name: Install scanner dependencies
+        if: github.event_name == 'schedule' || inputs.mode == 'fresh'
+        run: python -m pip install -r requirements.txt
+      - name: Fresh scan and join
+        if: github.event_name == 'schedule' || inputs.mode == 'fresh'
+        run: |
+          day=$(TZ=Asia/Shanghai date +%F)
+          python v2/scan_52week.py --date "${day//-/}"
+          python v3_quality/daily_value_watch.py "v2/reports/low52_${day}.csv" --output "v3_quality/history/value_watch_${day}.csv"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "v3_quality/history/value_watch_${day}.csv"
+          if ! git diff --cached --quiet; then
+            git commit -m "Update V3 quality watch ${day}"
+            git push origin HEAD:v2-stock-universe
+          fi
